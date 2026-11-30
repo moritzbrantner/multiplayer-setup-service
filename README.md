@@ -122,9 +122,9 @@ The service selects `multiplayer-setup-v1`; the capability subprotocol is used o
 
 ### Multi-participant lobbies
 
-- `POST /lobbies` — create a 2–16 participant lobby.
+- `POST /lobbies` — create a 2–16 participant lobby. `{"persistent": true}` creates a persistent game host's lobby: each renewal still extends it by one TTL, so it expires one TTL after its host stops renewing, but its absolute cap is `PERSISTENT_LOBBY_MAX_SECONDS` instead of six TTLs, and a full persistent lobby gives a joining participant the seat of a non-host participant whose signaling has been gone for `PERSISTENT_LOBBY_SEAT_RELEASE_SECONDS` (that participant's capability stops authenticating; it joins afresh). Older services ignore the field and create an ordinary lobby.
 - `POST /lobbies/:lobbyId/join` — join and receive an independent participant capability.
-- `GET /lobbies/:lobbyId` — public participant-count/expiry metadata without capabilities.
+- `GET /lobbies/:lobbyId` — public participant-count/expiry metadata without capabilities, including whether the lobby is `persistent`.
 - `POST /lobbies/:lobbyId/renew` — host-capability-authorized bounded lifetime extension.
 - `PUT /lobbies/:lobbyId/game-reference` — register an immutable public Scrabble match reference using the host Bearer capability and JSON `{participantId, application: "scrabble", matchId}`. Canonical match IDs use `b_<16 lowercase hex>_<32 lowercase hex>`; identical retries succeed, replacements return `409 game-reference-conflict`.
 - `GET /lobbies/:lobbyId/game-reference` — read only `{application, matchId}` publicly, or `409 game-not-bound` before registration. Expired/missing lobbies return 404. Renewal preserves the reference; service restart discards it with the lobby.
@@ -151,6 +151,8 @@ Environment variables:
 | --- | --- | --- |
 | `BIND_ADDR` | `127.0.0.1:8787` | Local socket the Rust process listens on |
 | `ROOM_TTL_SECONDS` | `600` | Room/lobby TTL, clamped to 60–3600 seconds |
+| `PERSISTENT_LOBBY_MAX_SECONDS` | `604800` | Absolute cap of a host-renewed persistent lobby, clamped to 60 seconds–30 days |
+| `PERSISTENT_LOBBY_SEAT_RELEASE_SECONDS` | `60` | How long a persistent lobby's departed participant keeps its seat, clamped to 1–3600 seconds |
 | `CLEANUP_INTERVAL_SECONDS` | `30` | Expired-state sweep interval |
 | `MAX_ROOMS` | `10000` | Hard in-memory room cap |
 | `MAX_LOBBIES` | `10000` | Hard in-memory lobby cap |
