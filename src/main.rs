@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use lobby::{GameReference, LobbyStore, LobbyStoreError};
+use lobby::{GameReference, LobbyStore, LobbyStoreError, PersistentLobbyPolicy};
 use protocol::{
     CAPABILITY_PROTOCOL_PREFIX, MAX_SIGNAL_BYTES, PeerRole, WEBSOCKET_PROTOCOL, format_room_code,
     is_valid_participant_id, is_valid_room_id, normalize_room_id,
@@ -41,6 +41,10 @@ const DEFAULT_MAX_LOBBIES: usize = 10_000;
 const MAX_MAX_ROOMS: usize = 100_000;
 const MAX_LOBBY_PARTICIPANTS: usize = 16;
 const LOBBY_MAX_TTL_MULTIPLIER: u32 = 6;
+/// Persistent game-host lobbies (MMORPG #1353): seven days, at most thirty.
+const DEFAULT_PERSISTENT_LOBBY_MAX_SECONDS: u64 = 7 * 24 * 60 * 60;
+const MAX_PERSISTENT_LOBBY_MAX_SECONDS: u64 = 30 * 24 * 60 * 60;
+const DEFAULT_PERSISTENT_LOBBY_SEAT_RELEASE_SECONDS: u64 = 60;
 const DEFAULT_ALLOWED_ORIGINS: &str =
     "https://moenarch.com,https://moritzbrantner.github.io,http://localhost:*,http://127.0.0.1:*";
 
@@ -94,6 +98,10 @@ struct LobbyConnectQuery {
 struct CreateLobbyRequest {
     #[serde(default = "default_lobby_participants")]
     max_participants: usize,
+    /// A persistent game host's lobby: host-renewed up to the persistent lifetime cap,
+    /// with departed guests' seats reused (`PersistentLobbyPolicy`).
+    #[serde(default)]
+    persistent: bool,
 }
 
 #[derive(Deserialize)]
@@ -187,6 +195,7 @@ struct LobbyStatusResponse {
     max_participants: usize,
     expires_at: u64,
     max_expires_at: u64,
+    persistent: bool,
 }
 
 #[derive(Serialize)]
@@ -236,7 +245,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let state = AppState {
         rooms: RoomStore::new(max_rooms),
-        lobbies: LobbyStore::new_with_lifetime_multiplier(max_lobbies, LOBBY_MAX_TTL_MULTIPLIER),
+        lobbies: LobbyStore::new_with_lifetime_multiplier(max_lobbies, LOBBY_MAX_TTL_MULTIPLIER)
+            .with_persistent_policy(PersistentLobbyPolicy {
+                max_lifetime: Duration::from_secs(configured_u64(
+                    "PERSISTENT_LOBBY_MAX_SECONDS",
+                    DEFAULT_PERSISTENT_LOBBY_MAX_SECONDS,
+                    MIN_ROOM_TTL_SECONDS,
+                    MAX_PERSISTENT_LOBBY_MAX_SECONDS,
+                )),
+                seat_release_grace: Duration::from_secs(configured_u64(
+                    "PERSISTENT_LOBBY_SEAT_RELEASE_SECONDS",
+                    DEFAULT_PERSISTENT_LOBBY_SEAT_RELEASE_SECONDS,
+                    1,
+                    MAX_ROOM_TTL_SECONDS,
+                )),
+            }),
         allowed_origins: allowed_origins.clone(),
         room_ttl,
     };
@@ -417,7 +440,7 @@ async fn create_lobby(
 
     match state
         .lobbies
-        .create_lobby(state.room_ttl, request.max_participants)
+        .create_lobby_with(state.room_ttl, request.max_participants, request.persistent)
         .await
     {
         Ok(created) => (
@@ -483,6 +506,7 @@ async fn lobby_status(State(state): State<AppState>, Path(raw_lobby_id): Path<St
             max_participants: status.max_participants,
             expires_at: status.expires_at,
             max_expires_at: status.max_expires_at,
+            persistent: status.persistent,
         })
         .into_response(),
         Err(error) => lobby_store_error_response(error),

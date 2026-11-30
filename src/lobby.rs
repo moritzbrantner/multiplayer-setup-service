@@ -43,6 +43,26 @@ pub struct LobbyStore {
     next_connection_id: Arc<AtomicU64>,
     max_lobbies: usize,
     max_lifetime_multiplier: u32,
+    persistent: PersistentLobbyPolicy,
+}
+
+/// Host-renewed lobbies for persistent native game hosts (MMORPG #1353). A persistent
+/// lobby still expires one TTL after its host stops renewing; only its absolute cap is
+/// longer. When it is full, a join reuses the seat of a guest whose signaling has been
+/// gone for at least `seat_release_grace`, so returning guests do not exhaust it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PersistentLobbyPolicy {
+    pub max_lifetime: Duration,
+    pub seat_release_grace: Duration,
+}
+
+impl Default for PersistentLobbyPolicy {
+    fn default() -> Self {
+        Self {
+            max_lifetime: Duration::from_secs(7 * 24 * 60 * 60),
+            seat_release_grace: Duration::from_secs(60),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -57,11 +77,15 @@ struct Lobby {
     max_participants: usize,
     participants: HashMap<String, Participant>,
     game_reference: Option<GameReference>,
+    persistent: bool,
 }
 
 struct Participant {
     token_hash: [u8; 32],
     connection: Option<Connection>,
+    /// When the participant last had no signaling connection: its join, or its last
+    /// disconnect. `None` while connected.
+    absent_since: Option<u64>,
 }
 
 struct Connection {
@@ -116,6 +140,7 @@ pub struct LobbyStatus {
     pub max_participants: usize,
     pub expires_at: u64,
     pub max_expires_at: u64,
+    pub persistent: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -148,6 +173,7 @@ impl LobbyStore {
             next_connection_id: Arc::new(AtomicU64::new(1)),
             max_lobbies,
             max_lifetime_multiplier: 1,
+            persistent: PersistentLobbyPolicy::default(),
         }
     }
 
@@ -158,10 +184,28 @@ impl LobbyStore {
         }
     }
 
+    #[must_use]
+    pub fn with_persistent_policy(self, persistent: PersistentLobbyPolicy) -> Self {
+        Self { persistent, ..self }
+    }
+
+    /// An ordinary lobby; the service itself creates through `create_lobby_with`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn create_lobby(
         &self,
         ttl: Duration,
         max_participants: usize,
+    ) -> Result<CreatedLobby, LobbyStoreError> {
+        self.create_lobby_with(ttl, max_participants, false).await
+    }
+
+    /// `persistent` lobbies keep the same per-renewal TTL but the persistent policy's
+    /// absolute cap and seat reuse.
+    pub async fn create_lobby_with(
+        &self,
+        ttl: Duration,
+        max_participants: usize,
+        persistent: bool,
     ) -> Result<CreatedLobby, LobbyStoreError> {
         for _ in 0..MAX_ID_CREATION_ATTEMPTS {
             let lobby_id = generate_room_id().map_err(|_| LobbyStoreError::Randomness)?;
@@ -174,7 +218,11 @@ impl LobbyStore {
                 return Err(LobbyStoreError::Randomness);
             }
             let expires_at = created_at.saturating_add(duration_ms(ttl));
-            let max_lifetime = ttl.saturating_mul(self.max_lifetime_multiplier);
+            let max_lifetime = if persistent {
+                self.persistent.max_lifetime.max(ttl)
+            } else {
+                ttl.saturating_mul(self.max_lifetime_multiplier)
+            };
             let max_expires_at = created_at
                 .saturating_add(duration_ms(max_lifetime))
                 .max(expires_at);
@@ -196,6 +244,7 @@ impl LobbyStore {
                 Participant {
                     token_hash: hash_capability_token(&participant_token),
                     connection: None,
+                    absent_since: Some(created_at),
                 },
             );
 
@@ -208,6 +257,7 @@ impl LobbyStore {
                     max_participants,
                     participants,
                     game_reference: None,
+                    persistent,
                 },
             );
 
@@ -243,11 +293,33 @@ impl LobbyStore {
                 .get_mut(lobby_id)
                 .ok_or(LobbyStoreError::LobbyNotFound)?;
 
-            if lobby.participants.len() >= lobby.max_participants {
-                return Err(LobbyStoreError::LobbyFull);
-            }
             if lobby.participants.contains_key(&participant_id) {
                 continue;
+            }
+            let now = now_ms();
+            if lobby.participants.len() >= lobby.max_participants {
+                let departed = if lobby.persistent {
+                    let released_before =
+                        now.saturating_sub(duration_ms(self.persistent.seat_release_grace));
+                    lobby
+                        .participants
+                        .iter()
+                        .filter(|(id, _)| **id != lobby.host_participant_id)
+                        .filter_map(|(id, participant)| {
+                            participant
+                                .absent_since
+                                .filter(|since| *since <= released_before)
+                                .map(|since| (since, id.clone()))
+                        })
+                        .min()
+                } else {
+                    None
+                };
+                let Some((_, departed)) = departed else {
+                    return Err(LobbyStoreError::LobbyFull);
+                };
+                // Its capability stops authenticating; a returning guest joins afresh.
+                lobby.participants.remove(&departed);
             }
 
             lobby.participants.insert(
@@ -255,6 +327,7 @@ impl LobbyStore {
                 Participant {
                     token_hash,
                     connection: None,
+                    absent_since: Some(now),
                 },
             );
 
@@ -285,6 +358,7 @@ impl LobbyStore {
             max_participants: lobby.max_participants,
             expires_at: lobby.expires_at,
             max_expires_at: lobby.max_expires_at,
+            persistent: lobby.persistent,
         })
     }
 
@@ -435,6 +509,7 @@ impl LobbyStore {
             id: connection_id,
             sender,
         });
+        participant.absent_since = None;
 
         let connected_peers = lobby
             .participants
@@ -488,6 +563,7 @@ impl LobbyStore {
         }
 
         participant.connection.take();
+        participant.absent_since = Some(now_ms());
 
         lobby
             .participants
@@ -899,5 +975,151 @@ mod tests {
             store.create_lobby(Duration::from_secs(60), 2).await,
             Err(LobbyStoreError::Capacity)
         ));
+    }
+
+    fn persistent_store(seat_release_grace: Duration) -> LobbyStore {
+        LobbyStore::new_with_lifetime_multiplier(4, 6).with_persistent_policy(
+            PersistentLobbyPolicy {
+                max_lifetime: Duration::from_secs(7 * 24 * 60 * 60),
+                seat_release_grace,
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn persistent_lobbies_have_the_longer_cap_and_still_expire_unrenewed() {
+        let store = persistent_store(Duration::from_secs(60));
+        let ordinary = store
+            .create_lobby(Duration::from_secs(600), 4)
+            .await
+            .unwrap();
+        let persistent = store
+            .create_lobby_with(Duration::from_secs(600), 4, true)
+            .await
+            .unwrap();
+        assert_eq!(ordinary.max_expires_at - ordinary.expires_at, 5 * 600_000);
+        // Each renewal still extends by one TTL; only the absolute cap differs.
+        assert_eq!(persistent.expires_at - ordinary.expires_at, 0);
+        assert!(persistent.max_expires_at - persistent.expires_at >= 7 * 24 * 3_600_000 - 600_000);
+        assert!(store.status(&persistent.lobby_id).await.unwrap().persistent);
+        assert!(!store.status(&ordinary.lobby_id).await.unwrap().persistent);
+        let renewed = store
+            .renew_lobby(
+                &persistent.lobby_id,
+                &persistent.participant_id,
+                &persistent.participant_token,
+                Duration::from_secs(600),
+            )
+            .await
+            .unwrap();
+        assert_eq!(renewed.expires_at, persistent.expires_at + 600_000);
+
+        let unrenewed = store
+            .create_lobby_with(Duration::ZERO, 4, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.join_lobby(&unrenewed.lobby_id).await.err(),
+            Some(LobbyStoreError::LobbyNotFound)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_full_persistent_lobby_reuses_only_departed_guest_seats() {
+        let store = persistent_store(Duration::ZERO);
+        let created = store
+            .create_lobby_with(Duration::from_secs(600), 3, true)
+            .await
+            .unwrap();
+        let (host, _host_receiver) = outbox::channel();
+        store
+            .register_connection(
+                &created.lobby_id,
+                &created.participant_id,
+                &created.participant_token,
+                host,
+            )
+            .await
+            .unwrap();
+        let mut guests = Vec::new();
+        let mut receivers = Vec::new();
+        for _ in 0..2 {
+            let joined = store.join_lobby(&created.lobby_id).await.unwrap();
+            let (sender, receiver) = outbox::channel();
+            let registration = store
+                .register_connection(
+                    &created.lobby_id,
+                    &joined.participant_id,
+                    &joined.participant_token,
+                    sender,
+                )
+                .await
+                .unwrap();
+            receivers.push(receiver);
+            guests.push((joined, registration.connection_id));
+        }
+        // Everyone is connected: the lobby is full, and the host's seat is never taken.
+        assert_eq!(
+            store.join_lobby(&created.lobby_id).await.err(),
+            Some(LobbyStoreError::LobbyFull)
+        );
+
+        let (departed, connection) = &guests[0];
+        store
+            .unregister_connection(&created.lobby_id, &departed.participant_id, *connection)
+            .await;
+        let replacement = store.join_lobby(&created.lobby_id).await.unwrap();
+        assert_eq!(
+            store
+                .authenticate(
+                    &created.lobby_id,
+                    &departed.participant_id,
+                    &departed.participant_token
+                )
+                .await,
+            Err(LobbyStoreError::ParticipantNotFound)
+        );
+        for participant in [&created.participant_id, &guests[1].0.participant_id] {
+            assert!(
+                store
+                    .target_sender(&created.lobby_id, &replacement.participant_id, participant)
+                    .await
+                    .is_ok()
+            );
+        }
+        assert_eq!(
+            store
+                .status(&created.lobby_id)
+                .await
+                .unwrap()
+                .participant_count,
+            3
+        );
+    }
+
+    #[tokio::test]
+    async fn seats_are_released_only_after_the_grace_and_never_in_ordinary_lobbies() {
+        let store = persistent_store(Duration::from_secs(60));
+        let persistent = store
+            .create_lobby_with(Duration::from_secs(600), 2, true)
+            .await
+            .unwrap();
+        // A guest that joined but has not connected yet is within its grace.
+        store.join_lobby(&persistent.lobby_id).await.unwrap();
+        assert_eq!(
+            store.join_lobby(&persistent.lobby_id).await.err(),
+            Some(LobbyStoreError::LobbyFull)
+        );
+
+        let store = persistent_store(Duration::ZERO);
+        let ordinary = store
+            .create_lobby(Duration::from_secs(600), 2)
+            .await
+            .unwrap();
+        store.join_lobby(&ordinary.lobby_id).await.unwrap();
+        assert_eq!(
+            store.join_lobby(&ordinary.lobby_id).await.err(),
+            Some(LobbyStoreError::LobbyFull)
+        );
     }
 }
