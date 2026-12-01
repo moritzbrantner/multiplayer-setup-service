@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="Make an invite link for an MMORPG arena match hosted on your own computer." />
+    <title>Arena invite link</title>
+    <link rel="stylesheet" href="./common.css" />
+    <style>
+      .invite-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
+      .invite-form label { display: grid; gap: 6px; }
+      .invite-form input, .invite-form select { width: 100%; box-sizing: border-box; }
+      #lobby-code { font-family: ui-monospace, monospace; letter-spacing: 0.08em; text-transform: uppercase; }
+      .invite-result { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: start; margin-top: 16px; }
+      .invite-result input { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 13px; }
+      .invite-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+      .invite-actions a { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 9px 12px; border: 1px solid var(--ui-line-strong); border-radius: 10px; font-weight: 720; }
+      .invite-qr { width: 216px; height: 216px; padding: 0; background: #fff; border-radius: 12px; border: 1px solid var(--ui-line-strong); }
+      .invite-qr svg { display: block; width: 100%; height: 100%; }
+      .host-steps code { font-size: 13px; }
+      @media (max-width: 680px) {
+        .invite-form { grid-template-columns: 1fr; }
+        .invite-result { grid-template-columns: 1fr; }
+        .invite-qr { justify-self: center; }
+      }
+    </style>
+    <script type="module" src="./mmorpg-arena.js"></script>
+  </head>
+  <body>
+    <main>
+      <nav><a href="./index.html">Demos</a><a href="./native.html">World invitation</a></nav>
+      <p class="eyebrow">MMORPG · arena netcode trial</p>
+      <h1>Arena invite link</h1>
+      <p class="lead">Your computer hosts the match. This page turns its lobby into a link a friend opens in the browser to join it: directly when the two networks allow, through the relay when they do not.</p>
+
+      <section class="panel" aria-labelledby="make-heading">
+        <h2 id="make-heading">Make the link</h2>
+        <form id="invite-form" class="invite-form" novalidate>
+          <label>Lobby code
+            <input id="lobby-code" name="lobby" type="text" inputmode="text" autocomplete="off" spellcheck="false" maxlength="16" placeholder="0123456789AB" required />
+          </label>
+          <label>Match
+            <input id="match" name="match" type="text" inputmode="numeric" autocomplete="off" value="1" required />
+          </label>
+          <label>Netcode option
+            <select id="netcode" name="netcode"></select>
+          </label>
+          <button id="make" class="primary" type="submit">Make invite link</button>
+        </form>
+        <p id="status" role="status" class="muted"></p>
+        <div id="result" class="invite-result" hidden>
+          <div>
+            <label for="link">Invite link</label>
+            <input id="link" type="text" readonly spellcheck="false" />
+            <div class="invite-actions">
+              <button id="copy" class="primary" type="button">Copy link</button>
+              <button id="share" type="button" hidden>Share…</button>
+              <a id="open" target="_blank" rel="noopener">Join it here</a>
+            </div>
+            <p class="muted">The link holds only the public lobby code, match and netcode option. Option 3 needs a match the host started with hit rewind (its address already selects it). Prediction is each player's own choice in the game.</p>
+          </div>
+          <div id="qr" class="invite-qr" role="img" aria-label="QR code of the invite link"></div>
+        </div>
+      </section>
+
+      <section class="panel host-steps" aria-labelledby="host-heading">
+        <h2 id="host-heading">Host a match on your computer</h2>
+        <ol>
+          <li>In an MMORPG checkout with the Battle Royale checkout beside it, run <code>./scripts/host-arena.sh</code>.</li>
+          <li>For each match it prints a line <code>Match 1: lobby … — make its invite link at https://moenarch.com/mmorpg-arena.html?…</code>. Open that address; the link appears here.</li>
+          <li>Send the link (or show the QR code). Keep the host running while you play; Ctrl-C stops it and the links with it.</li>
+        </ol>
+        <p class="muted">Nothing is forwarded on your router. The lobby only introduces the browsers to your host; it never carries or decides gameplay.</p>
+      </section>
+      <noscript><p>Enable JavaScript to make an invite link.</p></noscript>
+    </main>
+  </body>
+</html>

@@ -254,6 +254,23 @@ this landing page does not establish host readiness or grant gameplay access.
 See [the exact native handoff contract](docs/native-invitation.md) for the agreed
 `--join-invite` consumer argument, validation and deployment limits.
 
+### MMORPG arena invite links
+
+`/mmorpg-arena.html` makes the invite link for an MMORPG arena match hosted on a
+player's own computer ([#93](https://github.com/moritzbrantner/multiplayer-setup-service/issues/93),
+[mmorpg #1418](https://github.com/moenarch-games/mmorpg/issues/1418)). The arena host
+registers each match as a lobby here and prints
+`/mmorpg-arena.html?lobbyId=<code>&matchId=br-…[&netcode=rewind]`; the page reads the
+lobby's public metadata (no seat is taken), lets the host pick the netcode option and shows
+the link to the MMORPG browser game's arena join flow with a QR code and Copy. The link and
+QR hold only the public lobby code, match id and netcode option. The game joins the lobby,
+fetches TURN credentials and signals with the host like any participant; gameplay runs on
+the WebRTC connection, never through this service. Production uses the same-origin API;
+on a loopback page `setupApi` and `game` may name loopback services for local acceptance.
+
+The game is served from `https://moenarch-games.github.io`, so production
+`ALLOWED_ORIGINS` must include that origin for guests to join.
+
 ## Development and validation
 
 ```bash
