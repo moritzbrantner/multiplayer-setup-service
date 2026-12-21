@@ -106,6 +106,14 @@ GitHub Pages                    Hetzner / provider
 
 ### Legacy two-player rooms
 
+`PeerSession.host()` and `join(code)` allow one setup at a time. The default
+10-second deadline covers the room request and signaling handshake. Set
+`setupTimeoutMs` when constructing the session to adjust it. Waiting for the
+other player is outside this deadline. A failed setup releases local resources
+and allows another attempt. A guest seat already claimed on the server may
+require a new invitation. Calling `close()` cancels pending setup and permanently
+closes the session.
+
 - `POST /rooms` — create a host/guest room and return the host capability.
 - `POST /rooms/:roomId/join` — claim the guest seat once.
 - `GET /rooms/:roomId` — return waiting/paired status and expiry.

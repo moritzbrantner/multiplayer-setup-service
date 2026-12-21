@@ -72,11 +72,14 @@ async function clickPaddle(page, fraction) {
 test("Pong replays delayed timers without flooding WebRTC and honors repeated paddle changes", async ({ browser }, testInfo) => {
   const pong = await openPong(browser, testInfo.project);
   try {
+    // Install before navigation so the game interval uses the controlled clock.
+    await pong.host.clock.install();
     const room = await pong.hostRoom();
     await pong.joinRoom(room);
     await expect.poll(async () => (await snapshots(pong.host)).length).toBeGreaterThan(0);
 
-    await pong.host.clock.install();
+    // Keep real time between Playwright calls out of the packet counts.
+    await pong.host.clock.pauseAt(new Date(Date.now() + 2_000));
     const before = (await snapshots(pong.host)).length;
     // Fast-forward fires one throttled callback instead of 900 old timer callbacks.
     await pong.host.clock.fastForward(15_000);
@@ -84,6 +87,7 @@ test("Pong replays delayed timers without flooding WebRTC and honors repeated pa
     await pong.host.clock.fastForward(100);
     expect((await snapshots(pong.host)).length - before).toBeLessThanOrEqual(1);
 
+    await pong.host.clock.resume();
     const initial = (await snapshots(pong.host)).at(-1).rightY;
     await clickPaddle(pong.guest, 0.85);
     await expect.poll(async () => (await snapshots(pong.host)).at(-1)?.rightY).toBeGreaterThan(initial + 10);
