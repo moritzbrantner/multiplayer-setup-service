@@ -155,9 +155,31 @@ fn pages_workflow_is_read_only_until_deploy_and_publishes_only_web_assets() {
     assert!(workflow.contains("path: web"));
     assert!(workflow.contains("pages: write"));
     assert!(workflow.contains("id-token: write"));
-    assert!(workflow.contains("actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b"));
-    assert!(
-        workflow.contains("actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9")
-    );
-    assert!(workflow.contains("actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e"));
+    for action in [
+        "actions/configure-pages",
+        "actions/upload-pages-artifact",
+        "actions/deploy-pages",
+    ] {
+        assert_pinned_to_commit_sha(&workflow, action);
+    }
+}
+
+/// Asserts every `uses:` of `action` is pinned to a full 40-hex commit SHA.
+/// The specific SHA is owned by Renovate, so it is deliberately not asserted.
+fn assert_pinned_to_commit_sha(workflow: &str, action: &str) {
+    let needle = format!("uses: {action}@");
+    let refs: Vec<&str> = workflow
+        .match_indices(&needle)
+        .map(|(start, _)| {
+            let rest = &workflow[start + needle.len()..];
+            rest.split(char::is_whitespace).next().unwrap_or("")
+        })
+        .collect();
+    assert!(!refs.is_empty(), "{action} must be used by the workflow");
+    for git_ref in refs {
+        assert!(
+            git_ref.len() == 40 && git_ref.chars().all(|c| c.is_ascii_hexdigit()),
+            "{action} must be pinned to a full commit SHA, found `{git_ref}`"
+        );
+    }
 }
