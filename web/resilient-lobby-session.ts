@@ -1,3 +1,5 @@
+import { runSessionSetup, validateSetupTimeout, waitForSignalingOpen } from "./session-setup.js";
+
 const SIGNALING_PROTOCOL = "multiplayer-setup-v1";
 const DEFAULT_RECONNECT_MAX_ATTEMPTS = 5;
 const DEFAULT_RECONNECT_BASE_DELAY_MS = 250;
@@ -118,8 +120,7 @@ export class ResilientLobbySession extends EventTarget {
     if (typeof contentSharing !== "boolean") throw new Error("contentSharing must be a boolean");
     validateReconnectOptions(reconnectMaxAttempts, reconnectBaseDelayMs, reconnectMaxDelayMs);
     validatePositiveInteger(peerRecoveryAttempts, "peerRecoveryAttempts");
-    validatePositiveInteger(setupTimeoutMs, "setupTimeoutMs");
-    if (setupTimeoutMs > 2_147_483_647) throw new Error("setupTimeoutMs exceeds the timer range");
+    validateSetupTimeout(setupTimeoutMs);
     if (!Array.isArray(iceServers) || !Array.isArray(turnIceServers)) {
       throw new Error("iceServers and turnIceServers must be arrays");
     }
@@ -195,31 +196,24 @@ export class ResilientLobbySession extends EventTarget {
     const generation = this.#beginInitialSetup();
     const controller = new AbortController();
     this.setupAbort = controller;
-    const timeout = setTimeout(() => {
-      controller.abort(new Error("Lobby session setup timed out"));
-    }, this.setupTimeoutMs);
-    let onAbort;
-    const aborted = new Promise((_, reject) => {
-      onAbort = () => reject(controller.signal.reason);
-      controller.signal.addEventListener("abort", onAbort, { once: true });
-    });
     try {
-      return await Promise.race([aborted, this.#completeInitialSetup(generation, loadLobby, controller.signal)]);
+      return await runSessionSetup(controller, this.setupTimeoutMs, "Lobby", (signal) =>
+        this.#completeInitialSetup(generation, loadLobby, signal));
     } catch (error) {
       this.#abortInitialSetup(generation);
       throw error;
     } finally {
-      clearTimeout(timeout);
-      controller.signal.removeEventListener("abort", onAbort);
       if (this.setupAbort === controller) this.setupAbort = null;
     }
   }
 
   async #completeInitialSetup(generation, loadLobby, signal) {
     const lobby = await loadLobby(signal);
+    signal.throwIfAborted();
     this.#assertInitialSetupActive(generation);
     this.#adoptLobby(lobby);
     await this.#connectSignaling(lobby.websocketPath);
+    signal.throwIfAborted();
     this.#assertInitialSetupActive(generation);
     if (this.signaling?.readyState !== WebSocket.OPEN) {
       throw new Error("Lobby signaling closed during initial setup");
@@ -397,28 +391,7 @@ export class ResilientLobbySession extends EventTarget {
       this.#fail(new Error("Lobby signaling WebSocket failed"));
     });
 
-    await new Promise((resolve, reject) => {
-      const onOpen = () => {
-        cleanup();
-        resolve();
-      };
-      const onError = () => {
-        cleanup();
-        reject(new Error("Could not connect to lobby signaling"));
-      };
-      const onClose = () => {
-        cleanup();
-        reject(new Error("Lobby signaling closed before opening"));
-      };
-      const cleanup = () => {
-        socket.removeEventListener("open", onOpen);
-        socket.removeEventListener("error", onError);
-        socket.removeEventListener("close", onClose);
-      };
-      socket.addEventListener("open", onOpen, { once: true });
-      socket.addEventListener("error", onError, { once: true });
-      socket.addEventListener("close", onClose, { once: true });
-    });
+    await waitForSignalingOpen(socket, "Lobby signaling");
   }
 
   #scheduleReconnect() {
