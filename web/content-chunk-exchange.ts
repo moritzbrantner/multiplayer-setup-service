@@ -173,23 +173,17 @@ export class ContentChunkExchange extends EventTarget {
     const result = new Promise((resolve, reject) => {
       settle = { resolve, reject };
     });
-    const timeout = setTimeout(() => {
-      const pending = this.pendingRequests.get(key);
-      if (!pending) return;
-      this.pendingRequests.delete(key);
-      pending.reject(new Error(`Chunk request timed out for ${path}`));
-    }, this.requestTimeoutMs);
-
     this.pendingRequests.set(key, {
       peerId,
       requestId,
       path,
       requested,
       received: new Set(),
-      timeout,
+      timeout: null,
       resolve: settle.resolve,
       reject: settle.reject,
     });
+    this.#armTimeout(key);
 
     try {
       await this.transport.sendContent(
@@ -294,6 +288,12 @@ export class ContentChunkExchange extends EventTarget {
       return;
     }
     pending.received.add(frame.index);
+    // A peer serves its requests in order, so delivery on one shows that the requests
+    // queued behind it are waiting their turn rather than stalled. Every extension costs
+    // the peer one requested, verified chunk, so it stays bounded.
+    for (const [otherKey, other] of this.pendingRequests) {
+      if (other.peerId === peerId) this.#armTimeout(otherKey);
+    }
     this.dispatchEvent(
       new CustomEvent("chunk", {
         detail: {
@@ -304,6 +304,14 @@ export class ContentChunkExchange extends EventTarget {
         },
       }),
     );
+  }
+
+  #armTimeout(key) {
+    const pending = this.pendingRequests.get(key);
+    clearTimeout(pending.timeout);
+    pending.timeout = setTimeout(() => {
+      this.#rejectRequest(key, new Error(`Chunk request timed out for ${pending.path}`));
+    }, this.requestTimeoutMs);
   }
 
   #completeRequest(peerId, message) {
