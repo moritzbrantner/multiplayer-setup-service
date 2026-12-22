@@ -5,6 +5,10 @@ const DEFAULT_MAX_SOURCES = 3;
 const MAX_SWARM_SOURCES = 4;
 const DEFAULT_BATCH_SIZE = 32;
 const DEFAULT_PEER_READY_TIMEOUT_MS = 10_000;
+// A seeder serves its requests one after another, so queueing more than one batch
+// behind the active one only ages them towards the exchange timeout and exhausts its
+// pending-request limit. The bound spans every download sharing this downloader.
+const MAX_BATCHES_IN_FLIGHT_PER_SOURCE = 2;
 
 function requireChunkedFile(manifest, path) {
   const file = manifestFile(manifest, path);
@@ -86,6 +90,7 @@ export class ContentSwarmDownloader extends EventTarget {
     this.batchSize = batchSize;
     this.peerReadyTimeoutMs = peerReadyTimeoutMs;
     this.downloads = new Map();
+    this.sourceSlots = new Map();
     this.closed = false;
   }
 
@@ -147,45 +152,26 @@ export class ContentSwarmDownloader extends EventTarget {
         assignments.get(peerId).push(index);
       }
 
-      const work = [];
-      for (const peerId of sources) {
-        for (const batch of chunks(assignments.get(peerId), this.batchSize)) {
-          if (batch.length === 0) continue;
-          sourcesUsed.add(peerId);
-          work.push({
-            peerId,
-            batch,
-            promise: this.exchange.requestChunks(peerId, path, batch),
-          });
-        }
-      }
-
-      if (work.length === 0) {
+      const active = sources.filter((peerId) => assignments.get(peerId).length > 0);
+      if (active.length === 0) {
         throw new Error(
           `No available seeder can provide the remaining trusted chunks for ${path}: ${unassignable.join(",")}`,
         );
       }
 
       const before = missing.length;
-      const settled = await Promise.allSettled(work.map((entry) => entry.promise));
-      for (let index = 0; index < settled.length; index += 1) {
-        const outcome = settled[index];
-        const entry = work[index];
-        if (outcome.status === "rejected") {
-          failedSources.add(entry.peerId);
-          this.dispatchEvent(
-            new CustomEvent("source-error", {
-              detail: { peerId: entry.peerId, path, error: outcome.reason },
-            }),
+      await Promise.all(
+        active.map((peerId) => {
+          sourcesUsed.add(peerId);
+          return this.#fetchFromSource(
+            peerId,
+            path,
+            chunks(assignments.get(peerId), this.batchSize),
+            unavailableByPeer.get(peerId),
+            failedSources,
           );
-          continue;
-        }
-
-        const result = outcome.value;
-        for (const missingIndex of result.missing ?? []) {
-          unavailableByPeer.get(entry.peerId)?.add(missingIndex);
-        }
-      }
+        }),
+      );
 
       missing = this.store.missingChunks(path);
       this.#emitProgress(path, file, sources.filter((peerId) => !failedSources.has(peerId)));
@@ -205,6 +191,51 @@ export class ContentSwarmDownloader extends EventTarget {
     }
 
     return this.#complete(path, file, [...sourcesUsed].sort());
+  }
+
+  /** Works through one source's batches; the first failure leaves the rest for other sources. */
+  async #fetchFromSource(peerId, path, batches, unavailable, failedSources) {
+    let next = 0;
+    const lane = async () => {
+      while (next < batches.length && !failedSources.has(peerId)) {
+        const batch = batches[next];
+        next += 1;
+        await this.#acquireSourceSlot(peerId);
+        try {
+          if (failedSources.has(peerId)) return;
+          const result = await this.exchange.requestChunks(peerId, path, batch);
+          for (const missingIndex of result.missing ?? []) unavailable.add(missingIndex);
+        } catch (error) {
+          failedSources.add(peerId);
+          this.dispatchEvent(new CustomEvent("source-error", { detail: { peerId, path, error } }));
+        } finally {
+          this.#releaseSourceSlot(peerId);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: MAX_BATCHES_IN_FLIGHT_PER_SOURCE }, lane));
+  }
+
+  #acquireSourceSlot(peerId) {
+    let slots = this.sourceSlots.get(peerId);
+    if (!slots) {
+      slots = { active: 0, waiting: [] };
+      this.sourceSlots.set(peerId, slots);
+    }
+    if (slots.active < MAX_BATCHES_IN_FLIGHT_PER_SOURCE) {
+      slots.active += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => slots.waiting.push(resolve));
+  }
+
+  #releaseSourceSlot(peerId) {
+    const slots = this.sourceSlots.get(peerId);
+    const successor = slots.waiting.shift();
+    // A waiting batch inherits the slot, so `active` is unchanged.
+    if (successor) successor();
+    else if (slots.active > 1) slots.active -= 1;
+    else this.sourceSlots.delete(peerId);
   }
 
   async #prepareSources(advertised) {
