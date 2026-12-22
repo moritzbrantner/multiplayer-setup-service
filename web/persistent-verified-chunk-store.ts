@@ -215,6 +215,10 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
     this.onStoragePressure = onStoragePressure;
     this.now = now;
     this.lastTouchedAt = 0;
+    // Sizes of the durable chunks in least-recently-used-first order. Listing the
+    // persistence reads every stored byte, so the budget is tracked here instead.
+    this.persisted = new Map();
+    this.persistedBytes = 0;
     this.ready = this.#hydrate();
   }
 
@@ -226,13 +230,19 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
   }
 
   async #hydrate() {
-    const entries = await this.persistence.list(this.namespace);
+    const entries = (await this.persistence.list(this.namespace)).sort((left, right) => {
+      const timeDifference = normalizedTouchedAt(left.touchedAt) - normalizedTouchedAt(right.touchedAt);
+      if (timeDifference !== 0) return timeDifference;
+      const pathDifference = left.path.localeCompare(right.path);
+      return pathDifference !== 0 ? pathDifference : left.index - right.index;
+    });
     let accepted = 0;
     let rejected = 0;
     for (const entry of entries) {
       this.lastTouchedAt = Math.max(this.lastTouchedAt, normalizedTouchedAt(entry.touchedAt));
       try {
         await super.putChunk(entry.path, entry.index, entry.bytes);
+        this.#recordPersisted(entry.path, entry.index, entry.bytes.byteLength);
         accepted += 1;
       } catch {
         rejected += 1;
@@ -243,27 +253,39 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
     return { accepted, rejected };
   }
 
+  /** Records a durable chunk as the most recently used one. */
+  #recordPersisted(path, index, byteLength) {
+    const key = storageKey(this.namespace, path, index);
+    this.#forgetPersisted(key);
+    this.persisted.set(key, { path, index, byteLength });
+    this.persistedBytes += byteLength;
+  }
+
+  #forgetPersisted(key) {
+    const entry = this.persisted.get(key);
+    if (!entry) return;
+    this.persisted.delete(key);
+    this.persistedBytes -= entry.byteLength;
+  }
+
   async #enforceBudget() {
-    const entries = await this.persistence.list(this.namespace);
-    let persistedBytes = entries.reduce((total, entry) => total + entry.bytes.byteLength, 0);
-    if (persistedBytes <= this.maxBytes) return null;
+    if (this.persistedBytes <= this.maxBytes) return null;
 
-    const originalBytes = persistedBytes;
-    const ordered = [...entries].sort((left, right) => {
-      const timeDifference = normalizedTouchedAt(left.touchedAt) - normalizedTouchedAt(right.touchedAt);
-      if (timeDifference !== 0) return timeDifference;
-      const pathDifference = left.path.localeCompare(right.path);
-      return pathDifference !== 0 ? pathDifference : left.index - right.index;
-    });
-
-    let evictedEntries = 0;
-    let evictedBytes = 0;
-    for (const entry of ordered) {
+    const originalBytes = this.persistedBytes;
+    let persistedBytes = originalBytes;
+    const evicted = [];
+    for (const [key, entry] of this.persisted) {
       if (persistedBytes <= this.maxBytes) break;
+      persistedBytes -= entry.byteLength;
+      evicted.push([key, entry]);
+    }
+
+    let evictedBytes = 0;
+    for (const [key, entry] of evicted) {
       await this.persistence.delete(this.namespace, entry.path, entry.index);
-      persistedBytes -= entry.bytes.byteLength;
-      evictedEntries += 1;
-      evictedBytes += entry.bytes.byteLength;
+      // The chunk may have been stored again while its deletion was in flight.
+      if (this.persisted.get(key) === entry) this.#forgetPersisted(key);
+      evictedBytes += entry.byteLength;
     }
 
     const detail = {
@@ -271,7 +293,7 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
       maxBytes: this.maxBytes,
       requestedBytes: originalBytes,
       persistedBytes,
-      evictedEntries,
+      evictedEntries: evicted.length,
       evictedBytes,
     };
     try {
@@ -297,6 +319,8 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
     const chunk = super.getChunk(path, index);
     if (chunk && typeof this.persistence.touch === "function") {
       const touchedAt = this.#stamp();
+      const entry = this.persisted.get(storageKey(this.namespace, path, index));
+      if (entry) this.#recordPersisted(path, index, entry.byteLength);
       Promise.resolve(this.persistence.touch(this.namespace, path, index, touchedAt)).catch(() => {
         // A failed LRU touch must not invalidate already verified in-memory bytes.
       });
@@ -309,6 +333,7 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
     const verification = await super.putChunk(path, index, value);
     const verified = super.getChunk(path, index);
     await this.persistence.put(this.namespace, path, index, verified, this.#stamp());
+    this.#recordPersisted(path, index, verified.byteLength);
     await this.#enforceBudget();
     return verification;
   }
@@ -317,7 +342,9 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
     await this.ready;
     const result = await super.putFile(path, value);
     for (const index of super.availableChunks(path)) {
-      await this.persistence.put(this.namespace, path, index, super.getChunk(path, index), this.#stamp());
+      const chunk = super.getChunk(path, index);
+      await this.persistence.put(this.namespace, path, index, chunk, this.#stamp());
+      this.#recordPersisted(path, index, chunk.byteLength);
     }
     await this.#enforceBudget();
     return result;
@@ -327,11 +354,16 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
     await this.ready;
     super.clearPath(path);
     await this.persistence.deletePath(this.namespace, path);
+    for (const [key, entry] of this.persisted) {
+      if (entry.path === path) this.#forgetPersisted(key);
+    }
   }
 
   async clear() {
     await this.ready;
     super.clear();
     await this.persistence.clear(this.namespace);
+    this.persisted.clear();
+    this.persistedBytes = 0;
   }
 }
