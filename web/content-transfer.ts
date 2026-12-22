@@ -136,7 +136,15 @@ export class ContentTransfer extends EventTarget {
     this.peerChains = new Map();
     this.closed = false;
     this.onContent = (event) => this.#enqueue(event.detail?.peerId, event.detail?.data);
+    this.onParticipantDisconnected = (event) => this.#enqueueInterruption(event.detail?.participantId);
+    this.onPeerClosed = (event) => this.#enqueueInterruption(event.detail?.peerId);
+    this.onChannelClose = (event) => {
+      if (event.detail?.kind === "content") this.#enqueueInterruption(event.detail.peerId);
+    };
     session.addEventListener("content", this.onContent);
+    session.addEventListener("participant-disconnected", this.onParticipantDisconnected);
+    session.addEventListener("content-peer-closed", this.onPeerClosed);
+    session.addEventListener("channel-close", this.onChannelClose);
   }
 
   async sendFile(peerId, path, value, { requestId = null } = {}) {
@@ -196,16 +204,37 @@ export class ContentTransfer extends EventTarget {
     if (this.closed) return;
     this.closed = true;
     this.session.removeEventListener("content", this.onContent);
+    this.session.removeEventListener("participant-disconnected", this.onParticipantDisconnected);
+    this.session.removeEventListener("content-peer-closed", this.onPeerClosed);
+    this.session.removeEventListener("channel-close", this.onChannelClose);
     this.incoming.clear();
     this.peerChains.clear();
     this.outgoingIds.clear();
   }
 
   #enqueue(peerId, data) {
+    this.#enqueueTask(peerId, () => this.#handleMessage(peerId, data));
+  }
+
+  /** Runs behind frames that already arrived, so none of them can revive the transfer. */
+  #enqueueInterruption(peerId) {
+    this.#enqueueTask(peerId, () => {
+      for (const [key, transfer] of this.incoming) {
+        if (transfer.peerId !== peerId) continue;
+        this.incoming.delete(key);
+        this.#emitTransferFailure({
+          ...transfer,
+          error: new Error(`Peer ${peerId} disconnected during a content transfer`),
+        });
+      }
+    });
+  }
+
+  #enqueueTask(peerId, task) {
     if (this.closed || typeof peerId !== "string" || peerId === "") return;
     const previous = this.peerChains.get(peerId) ?? Promise.resolve();
     const next = previous
-      .then(() => this.#handleMessage(peerId, data))
+      .then(task)
       .catch((error) => this.#emit("error", { peerId, error }));
     this.peerChains.set(peerId, next);
   }

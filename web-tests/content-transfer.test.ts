@@ -163,6 +163,40 @@ test("receiver aborts immediately when a chunk fails its trusted hash", async ()
   receiver.close();
 });
 
+for (const [name, type, detail] of [
+  ["disconnects", "participant-disconnected", { participantId: "sender" }],
+  ["loses its content channel", "channel-close", { peerId: "sender", kind: "content" }],
+  ["leaves the content pool", "content-peer-closed", { peerId: "sender" }],
+]) {
+  test(`a peer that ${name} mid-transfer can send the file again`, async () => {
+    const trusted = manifest();
+    const senderSession = new FakeContentSession();
+    const receiverSession = new FakeContentSession();
+    const sender = new ContentTransfer({ session: senderSession, manifest: trusted });
+    const receiver = new ContentTransfer({ session: receiverSession, manifest: trusted });
+    const failures = [];
+    receiver.addEventListener("failed", (event) => failures.push(event.detail));
+
+    await sender.sendFile("receiver", "assets/greeting.bin", bytes("hello world"));
+    const interrupted = senderSession.sent.splice(0);
+    for (const message of interrupted.slice(0, 2)) receiverSession.receive("sender", message.data);
+    receiverSession.dispatchEvent(new CustomEvent(type, { detail }));
+
+    await sender.sendFile("receiver", "assets/greeting.bin", bytes("hello world"));
+    const outcome = new Promise((resolve, reject) => {
+      receiver.addEventListener("file", (event) => resolve(event.detail), { once: true });
+      receiver.addEventListener("error", (event) => reject(event.detail.error), { once: true });
+    });
+    for (const message of senderSession.sent) receiverSession.receive("sender", message.data);
+    assert.equal(new TextDecoder().decode((await outcome).bytes), "hello world");
+    assert.equal(failures.length, 1);
+    assert.match(failures[0].error.message, /disconnected during a content transfer/);
+
+    sender.close();
+    receiver.close();
+  });
+}
+
 test("content transfer remains opt-in at construction time", () => {
   const session = new FakeContentSession();
   session.contentSharing = false;
