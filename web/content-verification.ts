@@ -6,6 +6,9 @@ const MAX_MANIFEST_CHUNKS = 250_000;
 const MAX_CHUNK_BYTES = 1_048_576;
 const MAX_PATH_LENGTH = 1_024;
 const ALLOWED_ROLES = new Set(["asset", "logic"]);
+// Files by path of manifests that passed validation. Every chunk read, write and hash
+// check looks its file up, and revalidating a large release each time dominates them.
+const validatedFiles = new WeakMap();
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -120,13 +123,13 @@ export function validateTrustedManifest(manifest) {
     throw new Error(`manifest.files exceeds the ${MAX_MANIFEST_FILES} file limit`);
   }
 
-  const paths = new Set();
+  const paths = new Map();
   let totalChunks = 0;
   for (const file of manifest.files) {
     if (!isObject(file)) throw new Error("Each manifest file must be an object");
     const path = requireSafePath(file.path);
     if (paths.has(path)) throw new Error(`Duplicate manifest path: ${path}`);
-    paths.add(path);
+    paths.set(path, file);
     requireBytes(file.bytes);
     requireSha256(file.sha256);
     if (!ALLOWED_ROLES.has(file.role)) {
@@ -138,6 +141,7 @@ export function validateTrustedManifest(manifest) {
     }
   }
 
+  validatedFiles.set(manifest, { files: manifest.files, count: manifest.files.length, paths });
   return manifest;
 }
 
@@ -167,8 +171,12 @@ export async function fetchTrustedManifest(
 }
 
 export function manifestFile(manifest, path) {
-  validateTrustedManifest(manifest);
-  const file = manifest.files.find((entry) => entry.path === path);
+  let validated = isObject(manifest) ? validatedFiles.get(manifest) : undefined;
+  if (!validated || validated.files !== manifest.files || validated.count !== manifest.files.length) {
+    validateTrustedManifest(manifest);
+    validated = validatedFiles.get(manifest);
+  }
+  const file = validated.paths.get(path);
   if (!file) throw new Error(`Content is not authorized by the trusted manifest: ${path}`);
   return file;
 }
