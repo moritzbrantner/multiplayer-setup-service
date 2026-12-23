@@ -21,3 +21,11 @@
 - Prefer small changes that preserve the existing protocol and security boundaries.
 - Add focused regression coverage for behavioral fixes and keep browser acceptance responsible for real WebRTC/TURN/recovery boundaries.
 - Keep runtime-profiler evidence bound to the exact candidate revision and an identical committed workload when comparing base and candidate.
+
+## Shared conventions
+
+`conventions.json` selects this repository's modules from
+[`coding-agent-conventions`](https://github.com/moritzbrantner/coding-agent-conventions).
+No copy is kept here: read the current rules that cover your change at the source,
+or list them with `coding-tooling conventions resolve`. This file wins where they
+conflict.
