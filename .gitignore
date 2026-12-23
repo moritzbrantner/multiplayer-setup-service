@@ -7,3 +7,4 @@
 /e2e/playwright-report/
 /web/*.js
 /web/*.mjs
+/test-results/
