@@ -9,12 +9,18 @@ type Game = {
   buttons: readonly (Button & { keys: [string, string] })[];
   read: (view: Window) => View | null;
   apiBase?: string;
+  // Games opt in after checking their renderer with more simultaneous clients.
+  maxPlayers?: 2 | 3 | 4;
 };
 
-export function verdict(a: Result, b: Result) {
-  if (a === "lost" && b === "lost") { return "Both lost"; }
-  if (a === b) { return "Draw"; }
-  return b === "lost" || (a !== "lost" && a < b) ? "Player 1 wins" : "Player 2 wins";
+export function verdict(first: Result, second: Result, ...others: Result[]) {
+  const times = [first, second, ...others];
+  const best = Math.min(...times.map(time => time === "lost" ? Infinity : time));
+  if (best === Infinity) { return times.length === 2 ? "Both lost" : "All lost"; }
+  const winners = times.flatMap((time, index) => time === best ? [index + 1] : []);
+  if (winners.length === times.length) { return "Draw"; }
+  if (winners.length > 1) { return "Tie · Players " + winners.join(", "); }
+  return "Player " + winners[0] + " wins";
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -44,17 +50,36 @@ export function splitScreen(game: Game) {
   const dialog = element("dialog");
   const close = element("button", "Close");
   close.onclick = () => dialog.close();
-  header.append(solo, title, start, again, help);
+  header.append(solo, title);
+  const count = element("select");
+  const maximum = game.maxPlayers ?? 2;
+  for (let size = 2; size <= maximum; size++) {
+    count.add(new Option(String(size), String(size)));
+  }
+  if (maximum > 2) {
+    const label = element("label", "Players ");
+    label.append(count);
+    header.append(label);
+  }
+  header.append(start, again, help);
   const main = element("main");
   document.body.replaceChildren(header, main, dialog);
   let running = false;
-  let pairing = 0;
+  // The dialog owns just the current pending invitation. Removing a panel
+  // must not leave a listener or a live phone attached to a reused number.
+  let cancelInvite: (() => void) | undefined;
+  dialog.onclose = () => {
+    cancelInvite?.();
+    cancelInvite = undefined;
+  };
 
-  function seat(index: 0 | 1) {
+  function seat(index: number) {
     const number = index + 1;
     const player = "Player " + number;
+    const needsPhone = index >= 2;
     const panel = element("section");
     panel.dataset.player = String(number);
+    panel.setAttribute("aria-label", player);
     const bar = element("div");
     const status = element("output", "Loading…");
     const pair = element("button", "Pair phone");
@@ -72,7 +97,7 @@ export function splitScreen(game: Game) {
     let paired = false;
     let disconnect: (() => void) | undefined;
     let loaded = false;
-    let prepared = false;
+    let prepared: View | null = null;
     const held = new Set<string>();
     const edge = (action: string, down: boolean) => {
       if (down && (!running || result !== undefined || held.has(action))) { return; }
@@ -94,7 +119,7 @@ export function splitScreen(game: Game) {
       release();
       result = undefined;
       loaded = false;
-      prepared = false;
+      prepared = null;
       status.textContent = "Loading…";
       const url = new URL(game.source);
       url.searchParams.set("seat", String(number));
@@ -104,6 +129,7 @@ export function splitScreen(game: Game) {
     reset();
 
     function unpair() {
+      if (running && result === undefined) { toggle(); }
       disconnect?.();
       disconnect = undefined;
       paired = false;
@@ -114,7 +140,7 @@ export function splitScreen(game: Game) {
     pair.onclick = () => {
       if (paired) { unpair(); return; }
       if (running) { toggle(); }
-      pairing = number;
+      cancelInvite = unpair;
       const heading = element("h2", player);
       const note = element("p", "Creating a pairing code…");
       dialog.replaceChildren(heading, note, close);
@@ -132,23 +158,30 @@ export function splitScreen(game: Game) {
         connected() {
           release();
           paired = true;
+          cancelInvite = undefined;
           pair.textContent = "Disconnect";
           pair.setAttribute("aria-label", player + " · Disconnect");
           dialog.close();
         },
         lost() {
           unpair();
-          if (running) { toggle(); }
           note.textContent = "Could not connect. Close this window and pair again.";
-          if (dialog.open && pairing === number) { dialog.replaceChildren(heading, note, close); }
+          if (dialog.open && cancelInvite === unpair) {
+            cancelInvite = undefined;
+            dialog.replaceChildren(heading, note, close);
+          }
         },
       });
     };
-    dialog.addEventListener("close", () => { if (pairing === number && !paired) { unpair(); } });
     return {
       reset, pause,
+      remove() {
+        unpair();
+        panel.remove();
+      },
       blur() { if (!paired) { release(); } },
       get result() { return result; },
+      get hasControls() { return result !== undefined || !needsPhone || paired; },
       key(code: string, down: boolean) {
         const button = game.buttons.find(item => item.keys[index] === code);
         if (!button || paired) { return false; }
@@ -156,16 +189,18 @@ export function splitScreen(game: Game) {
         return true;
       },
       check() {
-        if (result !== undefined || (prepared && !running)) { return true; }
+        if (result !== undefined) { return true; }
         if (!loaded || !frame.contentWindow) { return false; }
         if (frame.contentDocument?.body?.hasAttribute("data-failed")) {
           status.textContent = "Load failed";
           return false;
         }
-        const state = game.read(frame.contentWindow);
+        const state = !running && prepared ? prepared : game.read(frame.contentWindow);
         if (!state) { return false; }
-        prepared = true;
-        if (state.status !== status.textContent) { status.textContent = state.status; }
+        prepared = state;
+        let text = state.status;
+        if (needsPhone && !paired && state.result === undefined) { text = "Phone required"; }
+        if (text !== status.textContent) { status.textContent = text; }
         if (state.result !== undefined) {
           result = state.result;
           pause(true);
@@ -174,16 +209,29 @@ export function splitScreen(game: Game) {
       },
     };
   }
-  const seats = [seat(0), seat(1)] as const;
+  const seats = [seat(0), seat(1)];
+  count.onchange = () => {
+    const size = Number(count.value);
+    if (count.disabled || !Number.isInteger(size) || size < 2 || size > maximum) { return; }
+    start.disabled = true;
+    for (const removed of seats.splice(size)) { removed.remove(); }
+    while (seats.length < size) { seats.push(seat(seats.length)); }
+    main.dataset.players = String(size);
+    again.textContent = size === 2 ? "Restart both" : "Restart all";
+  };
   function toggle() {
+    if (!running && (start.disabled || !seats.every(player => player.hasControls))) { return; }
+    count.disabled = true;
     running = !running;
     for (const player of seats) { player.pause(!running || player.result !== undefined); }
-    start.textContent = running ? "Pause both" : "Resume";
+    const pauseLabel = seats.length === 2 ? "Pause both" : "Pause all";
+    start.textContent = running ? pauseLabel : "Resume";
     start.blur();
   }
   start.onclick = toggle;
   again.onclick = () => {
     running = false;
+    count.disabled = false;
     title.textContent = game.title;
     start.disabled = true;
     start.textContent = "Start together";
@@ -192,7 +240,6 @@ export function splitScreen(game: Game) {
   };
   help.onclick = () => {
     if (running) { toggle(); }
-    pairing = 0;
     const table = element("table");
     const row = table.insertRow();
     for (const label of ["Control", "Player 1", "Player 2"]) { row.append(element("th", label)); }
@@ -201,11 +248,16 @@ export function splitScreen(game: Game) {
       row.insertCell().textContent = button.label;
       for (const key of button.keys) { row.insertCell().textContent = key.replace(/^Key/, ""); }
     }
-    dialog.replaceChildren(table, close);
+    dialog.replaceChildren(table);
+    if (seats.length > 2) {
+      const note = seats.length === 3 ? "Player 3 needs a phone." : "Players 3 and 4 each need a phone.";
+      dialog.append(element("p", note));
+    }
+    dialog.append(close);
     dialog.showModal();
   };
   function key(event: KeyboardEvent) {
-    if (dialog.open) { return; }
+    if (dialog.open || event.target === count) { return; }
     if (event.type === "keydown") {
       if (event.altKey || event.metaKey || event.ctrlKey) { return; }
       if ((event.code === "Space" || event.code === "Enter")
@@ -219,15 +271,16 @@ export function splitScreen(game: Game) {
   document.addEventListener("visibilitychange", () => { if (document.hidden && running) { toggle(); } });
   const timer = setInterval(() => {
     const ready = seats.map(player => player.check());
-    const [a, b] = seats;
-    if (a.result !== undefined && b.result !== undefined) {
+    const results = seats.flatMap(player => player.result === undefined ? [] : [player.result]);
+    const [first, second, ...others] = results;
+    if (results.length === seats.length && first !== undefined && second !== undefined) {
       if (running) { toggle(); }
       if (start.disabled && start.textContent === "Round over") { return; }
-      title.textContent = verdict(a.result, b.result);
+      title.textContent = verdict(first, second, ...others);
       start.textContent = "Round over";
       start.disabled = true;
     } else {
-      const disabled = !ready.every(Boolean);
+      const disabled = !running && (!ready.every(Boolean) || !seats.every(player => player.hasControls));
       if (start.disabled !== disabled) { start.disabled = disabled; }
     }
   }, 200);

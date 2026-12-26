@@ -2,9 +2,13 @@
 
 The intended default is a group at one computer or TV, each person able to join with a phone. Keep a keyboard option and solo play. Use two views where each player needs their own camera. For a board everyone should see, use the large display for public play and the phones for private choices.
 
-## First two games
+## Timed challenges
 
-Race Master and Siege use the same [controller and split-screen host](adr/phone-controllers.md). They compare two attempts on one track or castle. Both players get independent cameras, controls and results. The browser handles the round and the games keep their own rules. Native windows, more than two players and a shared interactive world are outside this first delivery.
+[Race Master](https://moenarch-games.github.io/race-master/split.html) and [Siege](https://moenarch-games.github.io/siege/split.html) use the same [controller and split-screen host](adr/phone-controllers.md). Two to four players compare independent attempts on one track or castle. The first two players can use keys, and each extra player needs a phone. Everyone has their own camera. The browser handles the round and the games keep their own rules.
+
+## Shared world
+
+[ARPG couch co-op](https://moenarch-games.github.io/arpg/?couch=1) runs two heroes in one dungeon. Move apart to split the camera and move close to rejoin it. Pair either or both phones, or use the keyboard. A disconnected phone pauses the game and frees that seat for keyboard control. Couch runs are temporary.
 
 ## Match
 
@@ -23,7 +27,6 @@ For local play, run `bun install --frozen-lockfile` and `(cd web && bun run buil
 | Games | First playable mode | What must work before moving on |
 | --- | --- | --- |
 | Shade and the puzzle gallery | Race through the same room in Shade, then solve the same Sokoban or Fifteen Puzzle board with separate move histories. | Both views receive the same seed or level. One player's undo, retry or finish leaves the other untouched. Compare the game's own time or move count. |
-| ARPG | Two adventurers in one dungeon, each with a camera and phone. | One simulation resolves attacks, loot and collisions. Disconnecting one phone leaves the other character's inventory and inputs intact. |
 | Shooter and Crusader | Two local fighters in one match, initially against bots. | Build a shared analog movement and aiming layout with simultaneous fire or guard. Profile two cameras, including the cost of visibility and effects, before enabling larger battles. |
 | Household, My Farm, Zoo and Railhead | Share one home, farm, park or railway with independent cursors and views. | Enforce ownership and spending in the simulation. Two simultaneous edits cannot spend the same resources twice. Only the host chooses which save to overwrite. |
 | Scrabble, Rune Lanes and card or board games | Keep Scrabble's existing private phone flow. Use a public board with private hands and turn actions in the others. | A scan never exposes another hand. The game checks every move and priority change. Use separate panes only for information both people may see. |

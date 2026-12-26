@@ -48,3 +48,29 @@ table { margin-bottom: .8rem; }
   button, a { padding: .48rem .6rem; }
   h1 { font-size: 1rem; }
 }
+[data-player="3"] { --accent: #c9abff; }
+[data-player="4"] { --accent: #ff9fab; }
+header label { white-space: nowrap; }
+header select {
+  font: inherit; color: var(--ink); background: var(--button); padding: .5rem;
+  border: 1px solid #53617a; border-radius: .55rem;
+}
+header select:focus-visible { outline: 3px solid var(--accent); }
+main[data-players="3"], main[data-players="4"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+main[data-players="3"] section, main[data-players="4"] section { grid-column: span 2; }
+main[data-players="3"] section:last-child { grid-column: 2 / span 2; }
+main[data-players="3"] section > div, main[data-players="4"] section > div {
+  padding: .3rem .6rem; font-size: .9rem; gap: .4rem; flex-wrap: wrap;
+}
+section { min-width: 0; }
+@media (max-width: 620px) {
+  main[data-players="3"] section > div, main[data-players="4"] section > div {
+    padding: .25rem; font-size: .78rem;
+  }
+  main[data-players="3"] output, main[data-players="4"] output {
+    order: 1; flex-basis: 100%; text-align: left;
+  }
+}
