@@ -2,14 +2,14 @@ import { runSessionSetup, validateSetupTimeout, waitForSignalingOpen } from "./s
 
 const SIGNALING_PROTOCOL = "multiplayer-setup-v1";
 
-function toWebSocketUrl(apiBase, websocketPath, role) {
+function toWebSocketUrl(apiBase: string, websocketPath: string, role: string) {
   const url = new URL(websocketPath, apiBase);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("role", role);
   return url;
 }
 
-async function readJson(response) {
+async function readJson(response: Response) {
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     const message = body?.error?.message ?? `Request failed with ${response.status}`;
@@ -18,7 +18,7 @@ async function readJson(response) {
   return body;
 }
 
-function parseChannelMessage(event) {
+function parseChannelMessage(event: MessageEvent) {
   if (typeof event.data !== "string") {
     return null;
   }
@@ -30,9 +30,24 @@ function parseChannelMessage(event) {
 }
 
 export class PeerSession extends EventTarget {
-  #attempt = null;
+  #attempt: AbortController | null = null;
+  setupTimeoutMs: number;
+  apiBase: string;
+  iceServers: RTCIceServer[];
+  role: "host" | "guest" | null;
+  roomId: string | null;
+  displayCode: string | null;
+  peer: RTCPeerConnection | null;
+  signaling: WebSocket | null;
+  reliable: RTCDataChannel | null;
+  realtime: RTCDataChannel | null;
+  closed: boolean;
+  pendingCandidates: RTCIceCandidateInit[];
+  realtimeSequence: number;
+  lastRealtimeSequence: number;
+  offerStarted: boolean;
 
-  constructor({ apiBase = window.location.origin, iceServers = [], setupTimeoutMs = 10_000 } = {}) {
+  constructor({ apiBase = window.location.origin, iceServers = [], setupTimeoutMs = 10_000 }: { apiBase?: string; iceServers?: RTCIceServer[]; setupTimeoutMs?: number } = {}) {
     super();
     validateSetupTimeout(setupTimeoutMs);
     this.setupTimeoutMs = setupTimeoutMs;
@@ -56,13 +71,13 @@ export class PeerSession extends EventTarget {
     return this.#setup("host", "/rooms");
   }
 
-  async join(roomCode) {
+  async join(roomCode: string) {
     const normalized = String(roomCode ?? "").trim();
     if (!normalized) throw new Error("Enter a room code");
     return this.#setup("guest", `/rooms/${encodeURIComponent(normalized)}/join`);
   }
 
-  async #setup(role, path) {
+  async #setup(role: "host" | "guest", path: string) {
     if (this.closed) throw new Error("Peer session is closed");
     if (this.#attempt) throw new Error("Peer session setup has already started");
     const controller = new AbortController();
@@ -91,11 +106,11 @@ export class PeerSession extends EventTarget {
     }
   }
 
-  sendReliable(data) {
+  sendReliable(data: unknown) {
     this.#sendChannel(this.reliable, { v: 1, data });
   }
 
-  sendRealtime(data) {
+  sendRealtime(data: unknown) {
     this.realtimeSequence += 1;
     this.#sendChannel(this.realtime, {
       v: 1,
@@ -123,8 +138,11 @@ export class PeerSession extends EventTarget {
     this.offerStarted = false;
   }
 
-  #listen(target, type, listener) {
-    target.addEventListener(type, listener, { signal: this.#attempt.signal });
+  #listen<K extends keyof (RTCPeerConnectionEventMap & RTCDataChannelEventMap & WebSocketEventMap)>(
+    target: EventTarget, type: K,
+    listener: (event: (RTCPeerConnectionEventMap & RTCDataChannelEventMap & WebSocketEventMap)[K]) => void,
+  ) {
+    target.addEventListener(type, listener as EventListener, { signal: this.#attempt!.signal });
   }
 
   #preparePeer() {
@@ -135,7 +153,7 @@ export class PeerSession extends EventTarget {
       }
     });
     this.#listen(this.peer, "connectionstatechange", () => {
-      this.#emitState(this.peer.connectionState);
+      this.#emitState(this.peer!.connectionState);
       this.#maybeReleaseSignaling();
     });
     this.#listen(this.peer, "icegatheringstatechange", () => this.#maybeReleaseSignaling());
@@ -161,9 +179,9 @@ export class PeerSession extends EventTarget {
     }
   }
 
-  async #connectSignaling(websocketPath, token) {
+  async #connectSignaling(websocketPath: string, token: string) {
     const socket = new WebSocket(
-      toWebSocketUrl(this.apiBase, websocketPath, this.role),
+      toWebSocketUrl(this.apiBase, websocketPath, this.role!),
       [SIGNALING_PROTOCOL, `cap.${token}`],
     );
     this.signaling = socket;
@@ -185,7 +203,7 @@ export class PeerSession extends EventTarget {
     await waitForSignalingOpen(socket, "Signaling");
   }
 
-  async #handleSignalingMessage(event) {
+  async #handleSignalingMessage(event: MessageEvent) {
     if (typeof event.data !== "string") {
       return;
     }
@@ -216,25 +234,25 @@ export class PeerSession extends EventTarget {
   }
 
   async #startOffer() {
-    const offer = await this.peer.createOffer();
-    await this.peer.setLocalDescription(offer);
-    this.#signal({ description: this.peer.localDescription });
+    const offer = await this.peer!.createOffer();
+    await this.peer!.setLocalDescription(offer);
+    this.#signal({ description: this.peer!.localDescription });
   }
 
-  async #handleSignal(payload) {
+  async #handleSignal(payload: { description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }) {
     if (payload?.description) {
-      await this.peer.setRemoteDescription(payload.description);
+      await this.peer!.setRemoteDescription(payload.description);
       await this.#flushCandidates();
       if (payload.description.type === "offer") {
-        const answer = await this.peer.createAnswer();
-        await this.peer.setLocalDescription(answer);
-        this.#signal({ description: this.peer.localDescription });
+        const answer = await this.peer!.createAnswer();
+        await this.peer!.setLocalDescription(answer);
+        this.#signal({ description: this.peer!.localDescription });
       }
     }
 
     if (payload?.candidate) {
-      if (this.peer.remoteDescription) {
-        await this.peer.addIceCandidate(payload.candidate);
+      if (this.peer!.remoteDescription) {
+        await this.peer!.addIceCandidate(payload.candidate);
       } else {
         this.pendingCandidates.push(payload.candidate);
       }
@@ -244,17 +262,17 @@ export class PeerSession extends EventTarget {
   async #flushCandidates() {
     const pending = this.pendingCandidates.splice(0);
     for (const candidate of pending) {
-      await this.peer.addIceCandidate(candidate);
+      await this.peer!.addIceCandidate(candidate);
     }
   }
 
-  #signal(payload) {
+  #signal(payload: unknown) {
     if (this.signaling?.readyState === WebSocket.OPEN) {
       this.signaling.send(JSON.stringify({ type: "signal", payload }));
     }
   }
 
-  #bindChannel(kind, channel) {
+  #bindChannel(kind: "reliable" | "realtime", channel: RTCDataChannel) {
     if (kind === "reliable") {
       this.reliable = channel;
     } else {
@@ -294,22 +312,22 @@ export class PeerSession extends EventTarget {
     }
   }
 
-  #sendChannel(channel, value) {
+  #sendChannel(channel: RTCDataChannel | null, value: unknown) {
     if (channel?.readyState !== "open") {
       throw new Error("Peer-to-peer channel is not ready");
     }
     channel.send(JSON.stringify(value));
   }
 
-  #emit(type, detail) {
+  #emit(type: string, detail: unknown) {
     this.dispatchEvent(new CustomEvent(type, { detail }));
   }
 
-  #emitState(state) {
+  #emitState(state: string) {
     this.#emit("statechange", { state });
   }
 
-  #fail(error) {
+  #fail(error: unknown) {
     this.#emit("error", { error });
   }
 }
