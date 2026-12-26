@@ -6,6 +6,8 @@ The default deployment target is a basic Hetzner VPS. The service is a single Ru
 
 ## Phone controllers and split screen
 
+[Match](web/couch-cards.html) runs a two-player card table on the shared display. Pair both phones, choose **Duel** or **Co-op** and deal. Each phone gets its own hand. See [how to play and what stays private](docs/couch-play.md#match).
+
 The [browser controller](docs/adr/phone-controllers.md) pairs each phone to one local player over WebRTC. The [rollout plan](docs/couch-play.md) covers timed challenges, shared worlds and private hands.
 
 ## Product direction: reusable multiplayer lobby

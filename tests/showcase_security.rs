@@ -27,8 +27,9 @@ fn card_showcase_uses_host_validated_intents_and_hidden_views() {
     assert!(model.contains("stale-sequence"));
     assert!(model.contains("card-not-in-hand"));
     assert!(model.contains("illegal-card"));
-    assert!(model.contains("hand: state.hands[viewerId]"));
-    assert!(model.contains("handCount: state.hands[id].length"));
+    // The browser model tests verify the public counts and every private hand at runtime.
+    assert!(client.contains("const view = cardViewFor(authoritativeState, peerId)"));
+    assert!(client.contains("session.sendReliable(peerId, view)"));
 }
 
 #[test]

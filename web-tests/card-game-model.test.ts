@@ -6,6 +6,7 @@ import {
   cardViewFor,
   createCardDeck,
   createCardGame,
+  publicCardView,
   shuffleCardDeck,
   validCardIntent,
 } from "../web/card-game-model.js";
@@ -37,14 +38,25 @@ test("intent shape rejects malformed messages", () => {
   assert.equal(validCardIntent({ type: "card-view", action: "draw", seq: 1 }), false);
 });
 
-test("views expose only the viewer hand and public hand counts", () => {
-  const state = createCardGame(["A", "B", "C", "D"], 7);
-  const view = cardViewFor(state, "B");
-  assert.deepEqual(view.hand, state.hands.B);
-  assert.equal(view.players.length, 4);
-  assert.equal(view.players.find((player) => player.id === "A").handCount, 7);
-  assert.equal("hands" in view, false);
-  assert.equal(JSON.stringify(view).includes(state.hands.A[0].id), false);
+test("the public table shows counts and each private view adds only its own hand", () => {
+  const players = ["A", "B", "C", "D"];
+  const state = createCardGame(players, 7);
+  assert.ok(applyCardIntent(state, "A", { type: "card-intent", action: "draw", seq: 1 }).accepted);
+  const expected = {
+    type: "card-view",
+    topCard: state.topCard,
+    currentPlayerId: "B",
+    winnerId: null,
+    turnNumber: 2,
+    deckCount: 46,
+    players: players.map(id => ({ id, handCount: id === "A" ? 8 : 7 })),
+    lastEvent: "A drew a card.",
+  };
+  assert.deepEqual(publicCardView(state), expected);
+  for (const id of players) {
+    assert.deepEqual(cardViewFor(state, id), { ...expected, hand: state.hands[id] });
+  }
+  assert.throws(() => cardViewFor(state, "spectator"), /Viewer must be a participant/);
 });
 
 test("host validation rejects forged cards without changing the hand", () => {

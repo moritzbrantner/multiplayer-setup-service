@@ -6,6 +6,18 @@ The intended default is a group at one computer or TV, each person able to join 
 
 Race Master and Siege use the same [controller and split-screen host](adr/phone-controllers.md). They compare two attempts on one track or castle. Both players get independent cameras, controls and results. The browser handles the round and the games keep their own rules. Native windows, more than two players and a shared interactive world are outside this first delivery.
 
+## Match
+
+Open **Match · Couch cards** in the browser demos on the TV. Pair each phone separately using its QR code. Check that the intended people have the two player numbers before dealing. On each phone, choose **Show hand**. White outlines mark playable cards. Choose **Hide hand** before handing the device to someone else. Switching away also covers the hand.
+
+- **Duel** ends when one player plays their last card. If the deck is empty and the active player cannot play, the round ends in stalemate.
+- **Co-op** gives both players one goal. Make ten matches before drawing a fourth card between you. Tell your partner which colors or numbers you can follow. For example, playing a red zero on a red seven lets your partner follow with a green zero.
+- In both modes, match the number or color of the top card, or draw one. Each action passes the turn. Use **End round** to stop early. A disconnect ends the deal. Pair a replacement and deal new cards.
+
+The shared screen shows the last play, top card, pile size, turn, hand counts and team progress. The trusted computer runs the rules and holds the deck and both hands in memory. Someone inspecting that computer could see them. Each phone gets only its own choices. Anyone with an unused pairing code could claim that seat before the deal. For tournaments or an untrusted display, keep the full game on an independent authority, as Scrabble does with its game server.
+
+For local play, run `bun install --frozen-lockfile` and `(cd web && bun run build)`. Serve `web/` and start the signaling service as in [the LAN instructions](adr/phone-controllers.md#ownership-and-wire-format). Open `/couch-cards.html` at that LAN origin. This page uses the same fixed signaling endpoint as the split-screen games. The endpoint selector for online lobby demos does not change it.
+
 ## Proposed order
 
 | Games | First playable mode | What must work before moving on |
