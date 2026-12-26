@@ -4,6 +4,10 @@ Small, provider-neutral rendezvous/signaling service for browser multiplayer gam
 
 The default deployment target is a basic Hetzner VPS. The service is a single Rust binary and keeps short-lived room/lobby state only in memory. Game rules, gameplay state, and peer-content bytes intentionally stay outside this repository's server authority.
 
+## Phone controllers and split screen
+
+The [browser controller](docs/adr/phone-controllers.md) pairs each phone to one local player over WebRTC. The [rollout plan](docs/couch-play.md) covers timed challenges, shared worlds and private hands.
+
 ## Product direction: reusable multiplayer lobby
 
 Owner-approved steering decision (2026-10-12, question 1): **B — reusable multiplayer lobby**.
