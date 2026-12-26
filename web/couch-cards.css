@@ -1,0 +1,95 @@
+:root {
+  color-scheme: dark;
+  --ink: #f9f5e7;
+  --muted: #bcceca;
+  --mint: #bcf2bf;
+  --edge: #ffffff38;
+  --card-width: clamp(88px, min(18vw, 22svh), 210px);
+  font: 500 1rem/1.4 system-ui, sans-serif;
+  color: var(--ink);
+  background: #102a27;
+}
+* { box-sizing: border-box }
+body, h1, h2, p { margin: 0 }
+body { background: radial-gradient(ellipse at 50% 44%, #21564c, #0d2826 80%) }
+main { min-height: 100svh; width: min(1120px, 100%); margin: auto; padding: clamp(14px, 3vw, 38px) }
+button, a {
+  font: inherit; font-weight: 650; color: inherit; cursor: pointer; touch-action: manipulation;
+  border: 1px solid var(--edge); border-radius: 12px; background: #ffffff0b;
+  min-height: 46px; padding: 10px 18px;
+}
+button:enabled:hover, a:hover { box-shadow: inset 0 0 0 2px currentColor }
+:focus-visible { outline: 3px solid white; outline-offset: 4px }
+button:disabled { cursor: default }
+button.primary, button[aria-pressed=true], button.draw:enabled { color: #12362b; background-color: var(--mint) }
+button.primary:disabled { opacity: .6 }
+header, footer, .modes, .seat, .piles, .team { display: flex; align-items: center; gap: 12px }
+header, footer { justify-content: space-between }
+header { flex-wrap: wrap }
+.logo { font: italic 800 clamp(26px, 4vw, 46px) Georgia, serif; letter-spacing: -.05em }
+.table { display: grid; grid-template-rows: auto 1fr auto }
+.board { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: clamp(12px, 3svh, 36px); padding: 28px 0 }
+h1 { font-size: clamp(34px, 5vw, 66px); line-height: 1.08; letter-spacing: -.045em }
+p { color: var(--muted); font-size: clamp(1rem, 2vw, 1.35rem) }
+.next { color: var(--mint); font-weight: 650 }
+.seat { flex: 1; border-top: 2px solid var(--edge); padding-top: 16px; flex-wrap: wrap }
+.seat strong, header strong { font-size: clamp(1.15rem, 2.2vw, 1.5rem) }
+.seat button { margin-left: auto }
+.seat.active { color: var(--mint); border-color: currentColor }
+.seat span { color: var(--muted) }
+.team { font-size: clamp(1rem, 2vw, 1.3rem); justify-content: center; flex-wrap: wrap }
+progress { accent-color: var(--mint); width: min(30vw, 250px) }
+.piles { gap: calc(.22 * var(--card-width)); margin-block: 10px }
+.card, .back {
+  width: var(--card-width); aspect-ratio: 5 / 7; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; padding: 0; gap: .09em;
+  font: 800 calc(var(--card-width) * .68)/1 system-ui, sans-serif;
+  border: .055em solid var(--ink); border-radius: .13em; box-shadow: 0 .06em .12em #0003;
+}
+.card { color: #152430; background-color: var(--face) }
+.card span { text-transform: uppercase; font-size: .16em; letter-spacing: .1em }
+[data-color=blue] { --face: #79c7ff }
+[data-color=green] { --face: #81e8b1 }
+[data-color=yellow] { --face: #ffda73 }
+[data-color=red] { --face: #ff877a }
+.back {
+  background: repeating-linear-gradient(45deg, #25594e 0 5px, #346c60 5px 9px);
+  box-shadow: 0 .035em #183e38, 0 .065em #d9e3ce, 0 .1em #17352d, 0 .13em #e4e6d3;
+}
+.piles .back { font-size: calc(var(--card-width) * .34); border-width: .11em; border-radius: .26em }
+.fan { display: grid; margin: 18px 0 }
+.fan .card { grid-area: 1 / 1; transform-origin: 50% 95% }
+.fan .card:first-child { transform: rotate(-23deg) }
+.fan .card:last-child { transform: rotate(23deg) }
+dialog {
+  border: 1px solid var(--edge); border-radius: 24px; padding: 24px;
+  color: var(--ink); background: #11362f; text-align: center;
+}
+dialog::backdrop { background: #02100edb }
+dialog canvas { display: block; width: min(65vw, 340px); margin: 18px auto }
+dialog a { display: inline-block; margin: 4px 8px 4px 0 }
+.phone { max-width: 640px; padding: 18px; text-align: center }
+.phone header { margin-bottom: clamp(24px, 7svh, 60px) }
+.phone h1 { font-size: clamp(30px, 8vw, 46px) }
+.phone p { margin-block: 10px 26px; font-size: 19px }
+.hand { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-items: center }
+.hand .card { --card-width: clamp(76px, calc((100vw - 60px) / 3), 130px) }
+.hand .card:disabled { border-color: #112b29; filter: saturate(.6) brightness(.77) }
+.hand .card:enabled:hover { background-color: var(--face); transform: translateY(-3px) }
+.hand .card:enabled:active { transform: scale(.96) }
+.draw { height: 56px; width: 100%; margin-top: 8px; font-size: 18px }
+.draw:disabled { color: var(--muted) }
+@media (max-width: 690px) {
+  .seat { flex-direction: column; gap: 6px }
+  .seat button { margin: 0; padding-inline: 12px }
+  .modes { order: 1; width: 100%; justify-content: center }
+  .modes button { flex: 1 }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .phone { max-width: 100%; padding: 10px }
+  .phone header { margin-bottom: 4px }
+  .phone h1 { font-size: 25px }
+  .phone p { margin: 3px 0 12px }
+  .hand { gap: 6px }
+  .hand .card { --card-width: clamp(52px, 11vw, 96px) }
+}

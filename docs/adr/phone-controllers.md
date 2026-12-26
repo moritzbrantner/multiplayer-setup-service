@@ -14,6 +14,14 @@ The ordered DataChannel carries a controller/1 greeting, the host's layout/1 wit
 
 Use a direct WebRTC connection, normally on the same Wi-Fi. Guest network isolation, a VPN or a restricted browser can prevent pairing. There is no TURN fallback in this mode. HTTPS builds use the established moenarch.com signaling service. The game's origin must be allowed there. HTTP development builds use port 8787 on the page host. For a trusted LAN test, build the chosen game, serve its web/dist directory on the computer's LAN address, then run the service with BIND_ADDR set to that address and port 8787 and ALLOWED_ORIGINS set to the exact game origin. Open the LAN URL on the computer so phones get a reachable address. Loopback links work only on the same machine.
 
+## Private choices on a phone
+
+Use `pairChoices` from `web/phone-choices.ts` per seat when choices change with each turn. In the connected callback and after every accepted action, publish that seat’s status, hint and list of labeled choices. The ordering is the game’s mapping from indices to actions. Publish a new list whenever that mapping or its legality changes, including at the end of the round. Use `receiveChoices` on the phone and clear the rendered choices on loss. Keep the public screen on a separate projection with no hands.
+
+The reliable channel starts with a choices/1 greeting. Each choices/1 update carries only the player number, an increasing revision, public or seat-specific text and up to 100 labeled options with enabled flags. A choose/1 response names the revision and index. The host resolves at most one enabled choice for that revision on the paired connection. The game still validates ownership, turn and move. Neither signaling nor the invite needs the list. A replacement gets a fresh connection. Only send a previous hand if the game itself can establish identity again.
+
+[Match](../couch-play.md#match) uses the same pairing and validation for a competitive hand and a team challenge. See `web/couch-cards-model.ts`, `web-tests/couch-cards.test.ts` and `e2e/couch-cards.spec.ts`. Continuous steering or held buttons still use the pad protocol.
+
 ## Add a game
 
 - For any game, call `pairController` in `web/phone-controller.ts` with the seat, a fixed list of actions and labels, the API origin, and handlers for invitation, input edges, connection and loss. Keep the returned closer for teardown. Use `playController` on the phone route. The host owns the mapping into the game's existing input runtime.

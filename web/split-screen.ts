@@ -1,4 +1,4 @@
-import { inviteQr, pairController, playController, type Button } from "./phone-controller.js";
+import { controllerEndpoint, inviteQr, pairController, playController, type Button } from "./phone-controller.js";
 
 type Result = number | "lost";
 type View = { status: string; result?: Result };
@@ -24,9 +24,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
 }
 
 export function splitScreen(game: Game) {
-  const local = new URL(location.origin);
-  local.port = "8787";
-  const apiBase = game.apiBase ?? (location.protocol === "https:" ? "https://moenarch.com" : local.origin);
+  const apiBase = game.apiBase ?? controllerEndpoint();
   const code = new URL(location.href).searchParams.get("pad");
   document.title = game.title;
   if (code !== null) {

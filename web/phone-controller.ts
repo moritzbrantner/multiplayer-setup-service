@@ -43,6 +43,13 @@ export function controllerInput(actions: readonly string[], edge: Edge) {
   };
 }
 
+export function controllerEndpoint() {
+  if (location.protocol === "https:") { return "https://moenarch.com"; }
+  const local = new URL(location.origin);
+  local.port = "8787";
+  return local.origin;
+}
+
 export function controllerInvite(page: string, code: string, player: number) {
   const invite = new URL(page);
   invite.hash = "";
@@ -70,7 +77,7 @@ export function inviteQr(invite: URL) {
 }
 
 // One short-lived pairing room per controller. Closing a room must not close a different seat.
-function connection(apiBase: string, lost: () => void) {
+export function phoneConnection(apiBase: string, lost: () => void) {
   const peer = new PeerSession({ apiBase });
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -98,7 +105,7 @@ export function pairController(options: {
   apiBase: string; player: number; buttons: readonly Button[]; edge: Edge;
   invite: (url: URL) => void; connected: () => void; lost: () => void;
 }) {
-  const { peer, close, fail, signal } = connection(options.apiBase, options.lost);
+  const { peer, close, fail, signal } = phoneConnection(options.apiBase, options.lost);
   const input = controllerInput(options.buttons.map(button => button.action), options.edge);
   const timer = setInterval(() => input.expire(performance.now()), heartbeat);
   signal.addEventListener("abort", () => { clearInterval(timer); input.release(); });
@@ -131,7 +138,7 @@ export function playController(root: HTMLElement, apiBase: string, code: string)
   const pad = document.createElement("div");
   pad.className = "pad";
   root.replaceChildren(status, pad);
-  const { peer, signal, fail } = connection(apiBase, () => {
+  const { peer, signal, fail } = phoneConnection(apiBase, () => {
     pad.replaceChildren();
     status.textContent = "Disconnected. Pair again on the game screen.";
   });
@@ -192,6 +199,10 @@ export function playController(root: HTMLElement, apiBase: string, code: string)
       pad.append(button);
     });
   }, { once: true, signal });
+  joinPhone(peer, code, fail);
+}
+
+export function joinPhone(peer: PeerSession, code: string, fail: () => void) {
   if (!/^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}$/.test(code)) { fail(); return; }
   peer.join(code).catch(fail);
 }

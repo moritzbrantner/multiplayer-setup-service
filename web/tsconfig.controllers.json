@@ -5,5 +5,5 @@
     "noImplicitOverride": true, "noFallthroughCasesInSwitch": true, "noUnusedLocals": true,
     "noUnusedParameters": true, "noEmit": true, "types": []
   },
-  "files": ["split-screen.ts"]
+  "files": ["split-screen.ts", "couch-cards.ts"]
 }
