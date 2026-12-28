@@ -29,7 +29,9 @@ jobs:
           bun-version: latest
 
       - name: Build browser TypeScript
-        run: (cd web && bun run build)
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          (cd web && bun run build)
 
       - name: Check Pages asset graph
         run: |
@@ -99,7 +101,9 @@ jobs:
           bun-version: latest
 
       - name: Build browser TypeScript
-        run: (cd web && bun run build)
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          (cd web && bun run build)
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6

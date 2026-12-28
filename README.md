@@ -255,7 +255,7 @@ expiry.
 
 Production uses the same-origin setup API. A `setupApi` query override is honored
 only on loopback for local acceptance. Build the browser assets with
-`bun run --cwd web build`; deploy its generated JavaScript alongside HTML/CSS.
+`bun install --frozen-lockfile --ignore-scripts` followed by `bun run --cwd web build`; deploy its generated JavaScript alongside HTML/CSS.
 The independent boundary contract and its gameplay/live-verification limits are
 in [Scrabble launcher acceptance](docs/scrabble-launcher-acceptance.md).
 

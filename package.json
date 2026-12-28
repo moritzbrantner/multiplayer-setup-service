@@ -1,5 +1,11 @@
 {
   "name": "multiplayer-setup-service-workspace",
   "private": true,
-  "workspaces": ["web", "e2e"]
+  "workspaces": [
+    "web",
+    "e2e"
+  ],
+  "dependencies": {
+    "@moritzbrantner/phone-controller": "github:moritzbrantner/phone-controller#81abe4770c2917001258283803d91ebbdc63fb17"
+  }
 }

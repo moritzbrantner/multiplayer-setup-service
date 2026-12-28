@@ -37,7 +37,9 @@ jobs:
             exit 1
           fi
       - name: Build and test browser TypeScript
-        run: (cd web && bun run check)
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          (cd web && bun run check)
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Lint
