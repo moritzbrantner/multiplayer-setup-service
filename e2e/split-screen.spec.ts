@@ -9,7 +9,10 @@ async function loadTrial(page: Page, url: string) {
       window.splitWaiting = true;
       window.trial = {status:"Ready"};
       const canvas = document.querySelector("canvas");
-      canvas.onkeydown = () => document.body.dataset.held = "yes";
+      canvas.onkeydown = event => {
+        document.body.dataset.held = "yes";
+        document.body.dataset.code = event.code;
+      };
       canvas.onkeyup = () => document.body.dataset.held = "no";
     </script>`,
   }));
@@ -20,7 +23,12 @@ async function loadTrial(page: Page, url: string) {
     splitScreen({
       title: "Time trial", maxPlayers: 4,
       source: new URL("/course.html?track=2", location.href),
-      buttons: [{action: "ArrowUp", label: "Drive", keys: ["KeyW", "ArrowUp"]}],
+      tilt: { left: "ArrowLeft", right: "ArrowRight" },
+      buttons: [
+        {action: "ArrowUp", label: "Drive", keys: ["KeyW", "ArrowUp"]},
+        {action: "ArrowLeft", label: "Left", keys: ["KeyA", "ArrowLeft"]},
+        {action: "ArrowRight", label: "Right", keys: ["KeyD", "ArrowRight"]},
+      ],
       read(view: Window) { return Reflect.get(view, "trial"); },
     });
   });
@@ -61,6 +69,19 @@ test("four seats gate the start, pause for a replacement and keep separate resul
     await button("Start together").click();
     await expect(count).toBeDisabled();
     expect(await waiting()).toEqual([false, false, false, false]);
+    await three.evaluate(() => {
+      Object.assign(DeviceOrientationEvent, { requestPermission: async () => "granted" });
+    });
+    await three.getByRole("button", { name: "Enable tilt" }).click();
+    await expect(three.getByRole("button", { name: "Disable tilt" })).toBeVisible();
+    await three.evaluate(() => {
+      for (const gamma of [5, 25]) {
+        window.dispatchEvent(new DeviceOrientationEvent("deviceorientation", { beta: 0, gamma }));
+      }
+    });
+    await expect(held(3)).toHaveAttribute("data-code", "ArrowRight");
+    await three.getByRole("button", { name: "Disable tilt" }).click();
+    await expect(held(3)).toHaveAttribute("data-held", "no");
     await page.keyboard.down("w");
     await three.getByRole("button", { name: "Drive" }).tap();
     await four.getByRole("button", { name: "Drive" }).hover();

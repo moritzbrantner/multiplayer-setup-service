@@ -17,6 +17,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+bun install --frozen-lockfile --ignore-scripts
 (cd web && bun run build)
 
 BIND_ADDR="$signaling_bind_addr" cargo run --locked &

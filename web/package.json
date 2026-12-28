@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "rm -f ./*.js ./*.mjs && bun build ./*.ts --outdir . --target browser --format esm",
+    "build": "rm -f ./*.js ./*.mjs && bun build ./*.ts --outdir . --target browser --format esm && cp ../node_modules/@moritzbrantner/phone-controller/web/split-screen.css .",
     "test": "bun run build && bun test ../web-tests/*.test.ts",
     "test:perf": "bun test ../web-tests/*.perf.ts",
     "check": "bun run test && bun run test:perf"
