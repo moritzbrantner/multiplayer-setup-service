@@ -7,5 +7,8 @@
   ],
   "dependencies": {
     "@moritzbrantner/phone-controller": "github:moritzbrantner/phone-controller#81abe4770c2917001258283803d91ebbdc63fb17"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "6.2.9"
   }
 }

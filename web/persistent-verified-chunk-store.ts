@@ -7,11 +7,40 @@ export const DEFAULT_MAX_PERSISTED_CONTENT_BYTES = 256 * 1024 * 1024;
 
 function namespaceFor(manifest) {
   validateTrustedManifest(manifest);
-  return `${manifest.game.id}\0${manifest.game.version}`;
+  const { id, version } = manifest.game;
+  // With no separator inside either part, the namespaces that start with `${id}\0` are
+  // exactly the versions of this game: removing them can never reach another game.
+  if (id.includes("\0") || version.includes("\0")) {
+    throw new Error("manifest.game.id and manifest.game.version must not contain a NUL character");
+  }
+  return `${id}\0${version}`;
+}
+
+/** The start that the namespaces of all versions of one game share, separator included. */
+function gamePrefixOf(namespace) {
+  const separator = namespace.indexOf("\0");
+  // Without a game id the start would be empty and match the namespaces of every game.
+  if (separator < 1) throw new Error("A verified cache namespace starts with a game id and a NUL character");
+  return namespace.slice(0, separator + 1);
 }
 
 function storageKey(namespace, path, index) {
   return `${namespace}\0${path}\0${index}`;
+}
+
+/**
+ * The storage keys of the other versions of a namespace's game: all keys of the game, minus
+ * those of the namespace itself. IndexedDB orders strings by code unit and "\0" is the lowest
+ * one, so the keys that start with `${prefix}\0` are those from `${prefix}\0` up to, but
+ * excluding, `${prefix}\u0001`.
+ */
+function otherVersionKeyRanges(namespace) {
+  const gameStart = gamePrefixOf(namespace);
+  const gameEnd = `${gameStart.slice(0, -1)}\u0001`;
+  return [
+    IDBKeyRange.bound(gameStart, `${namespace}\0`, false, true),
+    IDBKeyRange.bound(`${namespace}\u0001`, gameEnd, false, true),
+  ];
 }
 
 function toStoredBytes(value) {
@@ -111,6 +140,13 @@ export class MemoryChunkPersistence {
       if (entry.namespace === namespace) this.entries.delete(key);
     }
   }
+
+  async clearOtherVersions(namespace) {
+    const gamePrefix = gamePrefixOf(namespace);
+    for (const [key, entry] of this.entries) {
+      if (entry.namespace !== namespace && entry.namespace.startsWith(gamePrefix)) this.entries.delete(key);
+    }
+  }
 }
 
 export class IndexedDbChunkPersistence {
@@ -193,6 +229,19 @@ export class IndexedDbChunkPersistence {
     for (const entry of entries) store.delete(storageKey(namespace, entry.path, entry.index));
     await transactionDone(transaction);
   }
+
+  /**
+   * Deletes every chunk of the namespace's game that is stored under another version. A chunk
+   * is one record that holds its bytes and its metadata, and one transaction removes them all,
+   * so no version is ever left partly deleted. The stored bytes are not read.
+   */
+  async clearOtherVersions(namespace) {
+    const database = await this.#database();
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    const store = transaction.objectStore(STORE_NAME);
+    for (const range of otherVersionKeyRanges(namespace)) store.delete(range);
+    await transactionDone(transaction);
+  }
 }
 
 export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
@@ -229,7 +278,22 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
     return this.lastTouchedAt;
   }
 
+  /**
+   * The budget and the eviction only see the current namespace, so the chunks of the game's
+   * other versions are removed here: nothing else would ever list or evict them. Failing to
+   * remove them must not cost the current version its cache.
+   */
+  async #clearOtherVersions() {
+    try {
+      await this.persistence.clearOtherVersions(this.namespace);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async #hydrate() {
+    const otherVersionsCleared = await this.#clearOtherVersions();
     const entries = (await this.persistence.list(this.namespace)).sort((left, right) => {
       const timeDifference = normalizedTouchedAt(left.touchedAt) - normalizedTouchedAt(right.touchedAt);
       if (timeDifference !== 0) return timeDifference;
@@ -250,7 +314,7 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
       }
     }
     await this.#enforceBudget();
-    return { accepted, rejected };
+    return { accepted, rejected, otherVersionsCleared };
   }
 
   /** Records a durable chunk as the most recently used one. */
@@ -359,10 +423,12 @@ export class PersistentVerifiedChunkStore extends VerifiedChunkStore {
     }
   }
 
+  /** Removes the game's durable chunks of every version, not only of the current one. */
   async clear() {
     await this.ready;
     super.clear();
     await this.persistence.clear(this.namespace);
+    await this.persistence.clearOtherVersions(this.namespace);
     this.persisted.clear();
     this.persistedBytes = 0;
   }

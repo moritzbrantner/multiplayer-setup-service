@@ -70,7 +70,9 @@ The swarm is lobby-scoped and manifest-constrained. It is deliberately not a gen
 `PersistentVerifiedChunkStore` adds durable browser reuse without weakening the cryptographic boundary.
 
 - IndexedDB is the default persistence adapter; an in-memory adapter exists for deterministic tests.
-- Cache namespaces isolate game id + release/version.
+- Cache namespaces isolate game id + release/version. Game ids and versions must not contain a NUL character, the separator inside a namespace.
+- The cache keeps one version per game: hydration deletes the durable chunks of the same game id under any other version, and `clear()` removes every version of the game. Two tabs that run different versions of one game therefore discard each other's durable cache; verified bytes already in memory stay usable.
+- A failure to delete the other versions does not fail hydration; `ready` reports it as `otherVersionsCleared: false`.
 - Persisted chunks are re-verified during hydration; corrupt/stale entries are deleted fail-closed.
 - The default durable budget is 256 MiB and can be changed with `maxBytes`.
 - Durable entries carry touch metadata and are evicted with deterministic LRU ordering under pressure.

@@ -7,6 +7,9 @@
       "dependencies": {
         "@moritzbrantner/phone-controller": "github:moritzbrantner/phone-controller#81abe4770c2917001258283803d91ebbdc63fb17",
       },
+      "devDependencies": {
+        "fake-indexeddb": "6.2.9",
+      },
     },
     "e2e": {
       "name": "multiplayer-setup-browser-acceptance",
@@ -22,6 +25,8 @@
     "@moritzbrantner/phone-controller": ["@moritzbrantner/phone-controller@github:moritzbrantner/phone-controller#81abe47", {}, "moritzbrantner-phone-controller-81abe47", "sha512-Y1HLOyhFbLDXCmQTmGobhMHzd9pVFofJubJ46HOtVj90MBTrdacRaSoat91ZvTACPayEUf7dwrKOhYXSHdZi8A=="],
 
     "@playwright/test": ["@playwright/test@1.66.1", "", { "dependencies": { "playwright": "1.66.1" }, "bin": { "playwright": "cli.js" } }, "sha512-JDVkFvGJAOGyod8pCw6ts/Xz/IWaL0zo9VFLMRwZhrHocq2jEohmLJo1urZBTISHj2OGodaJX9y+O5Jpi85TgA=="],
+
+    "fake-indexeddb": ["fake-indexeddb@6.2.9", "", {}, "sha512-riYRHgdGy2MzV5yqahreP5RmPUFNSQqQvJo1NfJri+p3OjBE9x1wF4xx1Ibvr47AZEjHOsBUVSLl5ihaGkmEWg=="],
 
     "multiplayer-setup-browser": ["multiplayer-setup-browser@workspace:web"],
 
